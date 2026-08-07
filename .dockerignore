@@ -1,0 +1,26 @@
+# Données locales — montées en volume au runtime
+data/
+
+# Config sensible — montée en volume au runtime
+config.py
+
+# Artefacts Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Git / CI
+.git/
+.gitignore
+.github/
+
+# Dev uniquement
+tests/
+requirements-dev.txt
+conftest.py
+pytest.ini
+
+# IDE
+.vscode/
+.idea/
