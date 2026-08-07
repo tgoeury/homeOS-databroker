@@ -7,10 +7,12 @@ n'ont simplement pas été réécrites), seule la clé `*.health` sait que le cy
 s'est mal passé.
 """
 import time
+from datetime import date, datetime, timedelta
 
 import pytest
 
-from modules.broker_callbacks import _apply_health, _tri_state
+from modules import broker_callbacks
+from modules.broker_callbacks import _apply_health, _enedis_state, _tri_state
 from modules.theme import CP
 
 _MAX_AGE = 180
@@ -75,3 +77,51 @@ class TestTriState:
 
     def test_missing(self):
         assert _tri_state(None, 180)[0] == "AUCUNE DONNÉE"
+
+
+def _noon_ts(days_ago: int) -> float:
+    """Horodatage d'un point enedis_daily : midi local du jour mesuré."""
+    d = date.today() - timedelta(days=days_ago)
+    return datetime(d.year, d.month, d.day, 12, 0).timestamp()
+
+
+class TestEnedisState:
+    """
+    Enedis se juge en jours calendaires : le fetch quotidien du matin ne
+    rapporte que des journées closes, la veille est donc le mieux qu'on puisse
+    avoir. Une règle en heures faisait basculer le badge en PÉRIMÉ chaque
+    après-midi (veille à midi = plus de 26 h) sur une collecte pourtant à jour.
+    """
+
+    def test_yesterday_is_fresh(self):
+        label, color, detail = _enedis_state(_noon_ts(1))
+        assert (label, color) == ("À JOUR", CP["green"])
+        assert "hier" in detail
+
+    def test_verdict_does_not_depend_on_time_of_day(self, monkeypatch):
+        """
+        Le cas signalé : le 07/08 en fin d'après-midi, la donnée du 06/08 (midi)
+        a plus de 26 h — l'ancienne règle en heures affichait PÉRIMÉ alors que
+        le fetch du matin avait fait son travail.
+        """
+        class _FixedToday(date):
+            @classmethod
+            def today(cls):
+                return date(2026, 8, 7)
+
+        monkeypatch.setattr(broker_callbacks, "date", _FixedToday)
+        ts = datetime(2026, 8, 6, 12, 0).timestamp()
+        label, _, detail = _enedis_state(ts)
+        assert label == "À JOUR"
+        assert "06/08" in detail
+
+    def test_today_is_fresh(self):
+        assert _enedis_state(_noon_ts(0))[0] == "À JOUR"
+
+    def test_two_days_old_is_stale(self):
+        label, color, detail = _enedis_state(_noon_ts(2))
+        assert (label, color) == ("PÉRIMÉ", CP["orange"])
+        assert "2 jours" in detail
+
+    def test_missing(self):
+        assert _enedis_state(None)[0] == "AUCUNE DONNÉE"

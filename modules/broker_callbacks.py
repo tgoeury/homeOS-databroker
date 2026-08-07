@@ -4,6 +4,7 @@ Callbacks du mini-dashboard de supervision : statut par source + stats DB.
 """
 
 import time
+from datetime import date
 
 from dash import Input, Output, callback, html
 
@@ -18,10 +19,10 @@ from modules.theme import CP, FONT_MONO
 
 # Ancienneté max acceptée avant "PÉRIMÉ", par source (secondes) — cadences propres
 # à chaque collecteur (cf. collector_loop.py), pas la règle 1h de main_dashboard.
+# Enedis n'y figure pas : il se juge en jours calendaires, cf. _enedis_state().
 _FRESH_THRESHOLD_S = {
     "mqtt":     300,          # capteurs Zigbee : quelques secondes à quelques minutes
     "weather":  900,          # boucle 10 min + marge
-    "enedis":   26 * 3600,    # fetch quotidien 08h42 + marge
     "network":  180,          # boucle 60 s + marge
     "nextdns":  180,          # boucle 60 s + marge
     "synology": 2 * 3600,     # TTL 1 h + marge
@@ -35,13 +36,17 @@ def _cache_age(key: str) -> float | None:
     return time.time() - entry["updated_at"]
 
 
-def _series_newest_age(stats: dict, prefixes: tuple[str, ...]) -> float | None:
-    now = time.time()
+def _series_newest_ts(stats: dict, prefixes: tuple[str, ...]) -> float | None:
     newest = None
     for s in stats["series"]:
         if s["name"].startswith(prefixes):
             newest = s["newest_ts"] if newest is None else max(newest, s["newest_ts"])
-    return (now - newest) if newest is not None else None
+    return newest
+
+
+def _series_newest_age(stats: dict, prefixes: tuple[str, ...]) -> float | None:
+    newest = _series_newest_ts(stats, prefixes)
+    return (time.time() - newest) if newest is not None else None
 
 
 def _tri_state(age: float | None, threshold: float) -> tuple[str, str]:
@@ -51,6 +56,30 @@ def _tri_state(age: float | None, threshold: float) -> tuple[str, str]:
     if age <= threshold:
         return "À JOUR", CP["green"]
     return "PÉRIMÉ", CP["orange"]
+
+
+def _enedis_state(newest_ts: float | None) -> tuple[str, str, str]:
+    """
+    Verdict Enedis, jugé en jours calendaires et non en secondes écoulées.
+
+    Les points enedis_daily sont horodatés à midi local du jour mesuré, et le
+    fetch quotidien du matin ne rapporte que des journées closes : la donnée la
+    plus récente disponible est donc toujours celle de la veille. Une règle en
+    heures faisait basculer le badge en PÉRIMÉ chaque après-midi (veille à midi
+    = plus de 26 h) alors que la collecte était parfaitement à jour.
+
+    Veille ou mieux → À JOUR ; au-delà, il manque au moins une journée.
+    """
+    if newest_ts is None:
+        return "AUCUNE DONNÉE", CP["red"], "Aucune donnée"
+    last_day = date.fromtimestamp(newest_ts)
+    lag = (date.today() - last_day).days
+    detail = f"Dernier jour : {last_day:%d/%m}"
+    if lag <= 0:
+        return "À JOUR", CP["green"], f"{detail} (aujourd'hui)"
+    if lag == 1:
+        return "À JOUR", CP["green"], f"{detail} (hier)"
+    return "PÉRIMÉ", CP["orange"], f"{detail} — il y a {lag} jours"
 
 
 def _not_configured() -> tuple[str, str, str]:
@@ -169,9 +198,7 @@ def register_broker_callbacks() -> None:
         w_detail = f"Dernier fetch il y a {fmt_age(w_age)}" if w_age is not None else "Aucun fetch réussi"
 
         # Enedis
-        e_age = _series_newest_age(stats, ("enedis_daily",))
-        e_label, e_color = _tri_state(e_age, _FRESH_THRESHOLD_S["enedis"])
-        e_detail = f"Dernier jour il y a {fmt_age(e_age)}" if e_age is not None else "Aucune donnée"
+        e_label, e_color, e_detail = _enedis_state(_series_newest_ts(stats, ("enedis_daily",)))
         if enedis_service.last_error:
             e_detail = f"Erreur : {enedis_service.last_error}"
 
