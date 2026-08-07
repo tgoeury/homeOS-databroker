@@ -1,0 +1,7 @@
+# HomeOS data_broker — dépendances Python
+# pip install -r requirements.txt
+
+dash>=4.3.0        # mini-dashboard de supervision (tire Flask, Werkzeug, plotly)
+gunicorn>=21.2     # serveur WSGI de production (cf. README, « Lancement »)
+requests>=2.31     # OpenMeteo, Enedis, NextDNS, DSM Synology
+paho-mqtt>=1.6     # Subscriber Zigbee2MQTT

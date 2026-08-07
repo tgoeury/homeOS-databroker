@@ -1,0 +1,36 @@
+# ── Données personnelles — NE JAMAIS COMMITER ────────────────────────────────
+# config.py est, des trois services HomeOS, le SEUL à contenir des secrets en
+# clair : jeton Enedis, clé d'API NextDNS, mot de passe du compte DSM du NAS,
+# coordonnées GPS du logement, nom des pièces et friendly_name des appareils
+# Zigbee. Partir de config.example.py, qui ne contient que des exemples.
+config.py
+
+# data/ contient cache.db : tout l'historique du logement (températures pièce
+# par pièce, consommation électrique, appareils vus sur le LAN).
+# Les DEUX formes sont nécessaires : "data/" ne couvre que le répertoire, et
+# dans un déploiement où data est un LIEN SYMBOLIQUE vers un répertoire partagé
+# entre les services, git committerait le lien — donc un chemin absolu contenant
+# le nom d'utilisateur.
+data
+data/
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ── Tests / outillage ─────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# ── Éditeurs / OS ─────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+.DS_Store
