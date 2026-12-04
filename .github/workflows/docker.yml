@@ -180,6 +180,12 @@ jobs:
           fi
           echo "✓ servi par gunicorn"
 
+          # /health : convention du portail homeOS. HTTP 200 attendu même sans
+          # broker MQTT (le corps peut alors dire "degraded").
+          curl -sf http://127.0.0.1:8060/health | grep -q '"version"' \
+            || { echo "::error::/health absent ou invalide"; exit 1; }
+          echo "✓ /health"
+
           docker rm -f smoke
 
       # Vérifie qu'aucune donnée personnelle n'a fuité dans l'image publiée :

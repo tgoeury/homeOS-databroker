@@ -17,6 +17,7 @@ boucles météo/réseau/NAS, planificateur Enedis) et l'unique connexion en
 import logging
 import os
 import threading
+import time
 
 from dash import Dash
 
@@ -81,6 +82,46 @@ app.clientside_callback(
 )
 
 server = app.server  # WSGI entry point pour gunicorn (app:server)
+
+
+# ── Registre homeOS : /health + annonce au portail ───────────────────────────
+# Convention (portal/README.md) : HTTP 200 tant que le processus sert ; le corps
+# dit "degraded" quand une dépendance manque. Sans MQTT, plus aucun capteur
+# n'arrive : le service tourne mais ne remplit plus son rôle.
+
+@server.route("/health")
+def health():
+    from modules.mqtt_client import mqtt_client
+
+    db_age = None
+    try:
+        mtimes = [os.path.getmtime(p) for p in (CFG.DATABASE, f"{CFG.DATABASE}-wal")
+                  if os.path.exists(p)]
+        if mtimes:
+            db_age = int(time.time() - max(mtimes))
+    except OSError:
+        pass
+    mqtt_ok = mqtt_client.is_connected()
+    return {
+        "status": "ok" if mqtt_ok else "degraded",
+        "detail": "" if mqtt_ok else "MQTT déconnecté",
+        "version": APP_VERSION,
+        "mqtt_connected": mqtt_ok,
+        "db_last_write_s": db_age,
+    }
+
+
+from homeos_announce import announce  # noqa: E402
+
+announce(
+    "data_broker", "Data Broker",
+    port=CFG.DATA_BROKER_PORT,
+    description="Collecte MQTT, météo, Enedis, réseau et NAS",
+    category="data", icon="database", order=10, version=APP_VERSION,
+    mqtt_host=CFG.MQTT_BROKER_HOST, mqtt_port=CFG.MQTT_BROKER_PORT,
+    mqtt_username=getattr(CFG, "MQTT_USERNAME", "") or None,
+    mqtt_password=getattr(CFG, "MQTT_PASSWORD", "") or None,
+)
 
 
 def _start_collectors() -> None:
