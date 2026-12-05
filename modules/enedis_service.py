@@ -2,11 +2,14 @@
 HomeOS — modules/enedis_service.py
 Consommation électrique Enedis via l'API conso.boris.sh.
 
-Endpoint : GET https://conso.boris.sh/api/daily_consumption
-           ?prm=<PDL>&start=YYYY-MM-DD&end=YYYY-MM-DD  (end exclusif)
+Endpoint : GET https://conso.boris.sh/api/consommation_quotidienne
+           ?pointId=<PDL>&dateDebut=YYYY-MM-DD&dateFin=YYYY-MM-DD  (dateFin exclue)
+           (API Enedis « Mesure synchrone V2 » ; l'ancienne daily_consumption
+            répond 404 depuis le 26/11/2026 — cf. conso.boris.sh/migration-2026)
 Auth     : Authorization: Bearer <token>
-Réponse  : {"reading_type": {"unit": "Wh", ...},
-            "interval_reading": [{"date": "YYYY-MM-DD", "value": "12873"}, ...]}
+Réponse  : {"idPrm": ..., "pas": "P1D",
+            "grandeur": [{"grandeurMetier": "CONS", "unite": "Wh",
+                          "points": [{"d": "YYYY-MM-DD", "v": "12873"}, ...]}]}
 
 Stockage : base SQLite DATABASE (config.py) — table history, name="enedis_daily"
            ts = datetime(année, mois, jour, 12, 0).timestamp()  (midi local)
@@ -34,6 +37,7 @@ from modules.data_cache import data_cache
 logger = logging.getLogger(__name__)
 
 _API_BASE       = "https://conso.boris.sh/api"
+_API_TYPE       = "consommation_quotidienne"   # ex-daily_consumption, coupée le 26/11/2026
 _FETCH_HOUR     = 8
 _FETCH_MINUTE   = 42
 _RETRY_INTERVAL = 60 * 60      # secondes entre deux retries en cas d'échec
@@ -201,6 +205,9 @@ class EnedisService:
                 "EnedisService: %d jour(s) enregistré(s) (%s → %s)",
                 len(new_rows), new_rows[0][0], new_rows[-1][0],
             )
+        else:
+            logger.info("EnedisService: aucune nouvelle donnée disponible (%s → %s)",
+                        start, yesterday)
 
         self._last_error = None
         return True
@@ -223,11 +230,11 @@ class EnedisService:
     def _fetch_chunk(self, start: date, end: date) -> list[tuple] | None:
         try:
             resp = requests.get(
-                f"{_API_BASE}/daily_consumption",
+                f"{_API_BASE}/{_API_TYPE}",
                 params={
-                    "prm":   CFG.ENEDIS_PRM,
-                    "start": start.isoformat(),
-                    "end":   end.isoformat(),
+                    "pointId":   CFG.ENEDIS_PRM,
+                    "dateDebut": start.isoformat(),
+                    "dateFin":   end.isoformat(),
                 },
                 headers={"Authorization": f"Bearer {CFG.ENEDIS_TOKEN}"},
                 timeout=30,
@@ -237,12 +244,9 @@ class EnedisService:
             logger.error("EnedisService._fetch_chunk: %s", exc)
             return None
 
-        if resp.status_code == 404:
-            return []
         if resp.status_code == 400:
-            body = resp.json() if resp.content else {}
-            desc = body.get("error", {}).get("error_description", "")
-            if "start date" in desc.lower() or "history deadline" in desc.lower():
+            desc = _error_description(resp)
+            if "historique" in desc.lower() or "history deadline" in desc.lower():
                 retried_start = date(start.year + 1, start.month, start.day)
                 if retried_start < end:
                     logger.warning("EnedisService: start %s trop ancien, retry à %s",
@@ -252,15 +256,46 @@ class EnedisService:
             logger.error("EnedisService: %s", self._last_error)
             return None
         if resp.status_code != 200:
-            self._last_error = f"HTTP {resp.status_code}"
+            # 404 compris : l'ancienne API (daily_consumption) répond 404 depuis
+            # sa coupure le 26/11/2026. Le traiter en « aucune donnée » rendait
+            # l'échec totalement silencieux — ni log, ni erreur au dashboard.
+            desc = _error_description(resp)
+            self._last_error = f"HTTP {resp.status_code}" + (f" : {desc}" if desc else "")
             logger.error("EnedisService: HTTP %s — %s", resp.status_code, resp.text[:200])
             return None
 
-        readings = resp.json().get("interval_reading", [])
-        return [
-            (r["date"], round(float(r["value"]) / 1000, 3))
-            for r in readings
-            if "date" in r and "value" in r
-        ]
+        try:
+            grandeurs = resp.json().get("grandeur", [])
+            return [
+                (p["d"], round(_to_wh(float(p["v"]), g.get("unite", "Wh")) / 1000, 3))
+                for g in grandeurs
+                if g.get("grandeurMetier", "CONS") == "CONS"
+                for p in g.get("points", [])
+                if "d" in p and "v" in p
+            ]
+        except (ValueError, TypeError, AttributeError) as exc:
+            self._last_error = f"Réponse illisible : {exc}"
+            logger.error("EnedisService: réponse illisible (%s) — %s", exc, resp.text[:200])
+            return None
+
+
+def _to_wh(value: float, unit: str) -> float:
+    return value * 1000 if unit.lower() == "kwh" else value
+
+
+def _error_description(resp) -> str:
+    """Message d'erreur lisible d'une réponse conso.boris.sh, ou "".
+    Formats : {"status", "message", "error": {"error", "error_description"}}."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    err = body.get("error")
+    if isinstance(err, dict) and err.get("error_description"):
+        return err["error_description"]
+    return body.get("message") or ""
+
 
 enedis_service = EnedisService()

@@ -203,3 +203,75 @@ class TestThreadStartup:
                 pass
         if created_thread:
             assert created_thread.daemon is True
+
+
+# ── _fetch_chunk() — API conso.boris.sh « consommation_quotidienne » ─────────
+
+def _resp(status, body):
+    r = MagicMock()
+    r.status_code = status
+    r.json.return_value = body
+    r.text = str(body)
+    r.content = b"x"
+    return r
+
+
+class TestFetchChunk:
+    @pytest.fixture
+    def svc(self):
+        with patch("modules.enedis_service.threading.Thread"):
+            return EnedisService()
+
+    def _call(self, svc, resp, start=date(2026, 11, 26), end=date(2026, 12, 5)):
+        with (
+            patch("modules.enedis_service.CFG") as cfg,
+            patch("modules.enedis_service.requests.get", return_value=resp) as get,
+        ):
+            cfg.ENEDIS_PRM, cfg.ENEDIS_TOKEN = "12345678901234", "tok"
+            return svc._fetch_chunk(start, end), get
+
+    def test_uses_new_endpoint_and_params(self, svc):
+        _, get = self._call(svc, _resp(200, {"grandeur": []}))
+        url = get.call_args.args[0]
+        assert url.endswith("/api/consommation_quotidienne")
+        assert get.call_args.kwargs["params"] == {
+            "pointId": "12345678901234", "dateDebut": "2026-11-26", "dateFin": "2026-12-05",
+        }
+
+    def test_parses_points_wh_to_kwh(self, svc):
+        body = {"grandeur": [{"grandeurMetier": "CONS", "unite": "Wh", "points": [
+            {"v": "31040", "d": "2026-11-26"}, {"v": "37792", "d": "2026-12-04"}]}]}
+        rows, _ = self._call(svc, _resp(200, body))
+        assert rows == [("2026-11-26", 31.04), ("2026-12-04", 37.792)]
+
+    def test_404_is_an_error_not_empty_data(self, svc):
+        body = {"status": 404, "message": "Cette API a été coupée par Enedis."}
+        rows, _ = self._call(svc, _resp(404, body))
+        assert rows is None
+        assert "404" in svc.last_error and "coupée" in svc.last_error
+
+    def test_400_history_deadline_retries_one_year_later(self, svc):
+        err = _resp(400, {"status": 400, "error": {
+            "error": "ADAM-DC-0016",
+            "error_description": "La date de début doit etre superieure à la date limite d'historique."}})
+        ok = _resp(200, {"grandeur": [{"points": [{"v": "1000", "d": "2025-01-01"}]}]})
+        with (
+            patch("modules.enedis_service.CFG"),
+            patch("modules.enedis_service.requests.get", side_effect=[err, ok]) as get,
+        ):
+            rows = svc._fetch_chunk(date(2023, 1, 1), date(2025, 6, 1))
+        assert rows == [("2025-01-01", 1.0)]
+        assert get.call_args.kwargs["params"]["dateDebut"] == "2024-01-01"
+
+    def test_400_other_error_reports_description(self, svc):
+        err = _resp(400, {"status": 400, "error": {
+            "error": "ADAM-ERR0152",
+            "error_description": "La date de fin doit être antérieure ou égale à la date du jour."}})
+        rows, _ = self._call(svc, err)
+        assert rows is None
+        assert "date de fin" in svc.last_error
+
+    def test_unreadable_body_is_an_error(self, svc):
+        rows, _ = self._call(svc, _resp(200, ["unexpected"]))
+        assert rows is None
+        assert svc.last_error.startswith("Réponse illisible")
