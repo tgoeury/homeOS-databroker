@@ -1,7 +1,7 @@
 """
 HomeOS data_broker — modules/broker_layout.py
 Layout du mini-dashboard de supervision : une seule page, thème Cyberpunk
-partagé avec les autres apps HomeOS (modules/theme.py, assets/cyberpunk.css).
+partagé avec les autres apps HomeOS (charte homeOS : modules/theme.py → homeos_theme.py, assets/00-homeos-*.css).
 """
 
 from dash import dcc, html

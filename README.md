@@ -413,8 +413,11 @@ modules/
   format_utils.py             formatage d'affichage (octets, anciennetés)
   broker_layout.py            layout du mini-dashboard
   broker_callbacks.py         callbacks du mini-dashboard
-  theme.py                    palette et typographies (partagé avec les autres services)
-assets/cyberpunk.css          feuille de style (chargée automatiquement par Dash)
+  theme.py                    thème : réexporte la charte + constantes propres
+  homeos_theme.py             charte graphique homeOS (copie gérée par sync.py)
+assets/00-homeos-*.css        charte graphique homeOS (jetons + socle), polices dans fonts/
+assets/cyberpunk.css          composants propres (chargé après la charte)
+homeos-theme.lock.json        version et empreintes de la copie de la charte
 .github/workflows/docker.yml  CI : tests, build multi-arch, publication sur ghcr.io
 tests/                        pytest
 ```
@@ -555,9 +558,10 @@ conso.boris.sh ; NAS : changer le mot de passe du compte DSM) avant de publier.
 
 - **Pas de santé SMART du NAS** — le compte non-admin utilisé n'a pas accès aux
   endpoints `SYNO.Core.Storage.*`. Il faudrait un compte administrateur dédié.
-- **Duplication entre services** — `data_cache.py` et `theme.py` sont recopiés dans les
-  trois services HomeOS. Ils gagneraient à devenir un paquet partagé ; en l'état, toute
-  modification doit être répercutée à la main.
+- **Duplication entre services** — `data_cache.py` est recopié dans les trois services
+  HomeOS. Il gagnerait à devenir un paquet partagé ; en l'état, toute modification doit
+  être répercutée à la main. (Le style, lui, vient de la charte homeOS commune,
+  `SmartHome/[prod] homeos_theme`, propagée par son `sync.py`.)
 - **Statistiques par série mémoïsées 60 s** — le nombre de lignes affiché dans le
   mini-dashboard peut avoir jusqu'à une minute de retard. Les états de fraîcheur, eux,
   sont toujours calculés en direct.
